@@ -126,6 +126,19 @@ async function waitBeforeRetry(attempt: number, baseDelayMs: number): Promise<vo
   await new Promise<void>((resolve) => setTimeout(resolve, baseDelayMs * 2 ** attempt));
 }
 
+function networkFailureCode(error: Error): string {
+  const cause: unknown = error.cause;
+  if (
+    cause instanceof Error &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    /^[A-Z][A-Z0-9_]{0,63}$/u.test(cause.code)
+  ) {
+    return cause.code;
+  }
+  return error instanceof DOMException ? error.name : "fetch failed";
+}
+
 export class SafeHttpClient {
   private readonly semaphore = new Semaphore(2);
   private readonly cache = new Map<string, Promise<HttpResponseData | null>>();
@@ -194,6 +207,14 @@ export class SafeHttpClient {
           attempt >= this.maxRetries ||
           (!retryableStatus && !retryableNetwork)
         ) {
+          if (retryableNetwork) {
+            throw new TypeError(
+              `Network request failed (${networkFailureCode(error)}) for ${url}`,
+              {
+                cause: error,
+              },
+            );
+          }
           throw error;
         }
         await waitBeforeRetry(attempt, this.retryBaseDelayMs);

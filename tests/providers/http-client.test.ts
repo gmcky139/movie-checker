@@ -126,7 +126,7 @@ describe("safe provider HTTP client", () => {
         allowedHosts,
         expected: "html",
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(`Network request failed (TimeoutError) for ${url}`);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -169,5 +169,21 @@ describe("safe provider HTTP client", () => {
       }),
     ).resolves.toMatchObject({ url });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the requested schedule URL and connection code after the final attempt", async () => {
+    const scheduleUrl = `${url}?ymd=2026-12-17`;
+    const cause = Object.assign(new Error("internal connection diagnostic"), {
+      code: "UND_ERR_CONNECT_TIMEOUT",
+    });
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed", { cause }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      new SafeHttpClient({ retryBaseDelayMs: 1 }).get(scheduleUrl, {
+        allowedHosts,
+        expected: "html",
+      }),
+    ).rejects.toThrow(`Network request failed (UND_ERR_CONNECT_TIMEOUT) for ${scheduleUrl}`);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
