@@ -101,6 +101,8 @@ docker compose ps
 
 GitHub Actionsでは、**Settings → Secrets and variables → Actions**にRepository Secret `TMDB_API_READ_TOKEN`を登録します。値はTMDBのAPI Read Access Tokenです。Pagesの公開元には**GitHub Actions**を指定してください。手動検証用の`.github/workflows/validate-real-data.yml`は成果物を確認できますが、Pagesへはデプロイしません。
 
+109シネマズ名古屋への接続を切り分けるには、**Validate real screening data** の手動実行で `diagnose_cinema109` を有効にします。診断ジョブは日本時間の当日の公式上映ページに1回だけ接続し、`Measure 109 Cinemas connection` のログにDNS、TCP、TLS、最初の応答バイトまでの累積秒数とHTTPステータスを記録します。このモードにTMDBトークンは不要です。
+
 ## データ取得元と安全策
 
 対象は次の公式情報だけです。
