@@ -221,11 +221,12 @@ export async function enrichMoviesWithTmdb(
         const overridden = parseMovie(await options.api.movie(override));
         candidate = overridden?.id === override ? overridden : undefined;
       } else {
-        const explicitRule = rules[movie.title];
+        const searchTitle = tmdbSearchTitle(movie.title);
+        const explicitRule = rules[movie.title] ?? rules[searchTitle];
         if (explicitRule?.officialUrl && explicitRule.officialUrl !== movie.officialUrl) {
           return unmatched(movie, "unmatched");
         }
-        const query = explicitRule?.query ?? tmdbSearchTitle(movie.title);
+        const query = explicitRule?.query ?? searchTitle;
         const selectionRule = explicitRule ?? (query === movie.title ? undefined : { query });
         const results = searchResults(await options.api.searchMovie(query));
         candidate = selectCandidate(movie, results, selectionRule);

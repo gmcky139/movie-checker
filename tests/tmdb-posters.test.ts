@@ -293,6 +293,10 @@ describe("conservative TMDB poster matching", () => {
     expect(tmdbSearchTitle("作品A 再上映")).toBe("作品A");
     expect(tmdbSearchTitle("作品A[字幕・SCREENX]")).toBe("作品A");
     expect(tmdbSearchTitle("作品A 舞台挨拶中継")).toBe("作品A");
+    expect(tmdbSearchTitle("『作品A』公開記念舞台挨拶 全国同時生中継")).toBe("作品A");
+    expect(tmdbSearchTitle("「作品B」リテイク版")).toBe("作品B");
+    expect(tmdbSearchTitle("リテイク版の作り方")).toBe("リテイク版の作り方");
+    expect(tmdbSearchTitle("「作品C」ライブビューイング")).toBe("「作品C」ライブビューイング");
     expect(tmdbSearchTitle("怪談(午前十時の映画祭16)")).toBe("怪談");
     expect(tmdbSearchTitle("月イチ35mmフィルム上映 『魔性の夏 四谷怪談より』")).toBe(
       "魔性の夏 四谷怪談より",
@@ -300,6 +304,57 @@ describe("conservative TMDB poster matching", () => {
     expect(tmdbSearchTitle("スパイダーマン...[SCREENX・吹替][グリーティング付]")).toBe(
       "スパイダーマン...",
     );
+  });
+
+  it("matches the reviewed December releases and preserves event titles", async () => {
+    const gavan = "Vシネクスト超宇宙刑事ギャバン インフィニティ...[ODS]";
+    const gavanFull = "超宇宙刑事ギャバン インフィニティVSライヤ";
+    const gundam = "機動戦士ガンダム 閃光のハサウェイ キルケーの魔女";
+    const event = "『人生を変えたコント』公開記念舞台挨拶 全国同時生中継";
+    const api = new FakeApi({
+      VIVANT: [
+        candidate(1130079, "Vivant", "2023-05-23"),
+        candidate(1653140, "VIVANT", "2026-12-04"),
+      ],
+      風林火山: [
+        candidate(49363, "風林火山", "1969-03-01"),
+        candidate(478798, "風林火山", "2026-12-11"),
+      ],
+      Protector: [
+        candidate(1, "Protector", "1985-06-15"),
+        candidate(1383731, "Protector", "2026-02-20"),
+      ],
+      [gavanFull]: [candidate(1741752, gavanFull, "2026-12-11")],
+      [gundam]: [candidate(910850, gundam, "2026-01-30")],
+      人生を変えたコント: [candidate(1790602, "人生を変えたコント", "2026-12-18")],
+    });
+    const result = await enrichMoviesWithTmdb(
+      data([
+        movie("VIVANT"),
+        movie("風林火山"),
+        movie("ミラ・ジョヴォヴィッチ in プロテクター"),
+        { ...movie(gavan), officialUrl: "https://109cinemas.net/movies/6001.html" },
+        movie(`「${gundam}」リテイク版`),
+        movie(event),
+        movie("『VIVANT』公開記念舞台挨拶 全国同時生中継"),
+        { ...movie(gavan), officialUrl: "https://109cinemas.net/movies/1234.html" },
+        movie(gavan),
+      ]),
+      { api },
+    );
+    expect(result.movies.map((item) => item.tmdbId)).toEqual([
+      1653140,
+      478798,
+      1383731,
+      1741752,
+      910850,
+      1790602,
+      1653140,
+      undefined,
+      undefined,
+    ]);
+    expect(result.movies[5]?.title).toBe(event);
+    expect(result.posterCoverage?.unmatchedTitles).toEqual([gavan, gavan]);
   });
 
   it("matches current restorations, abbreviated official titles, and reviewed alternate names", async () => {
