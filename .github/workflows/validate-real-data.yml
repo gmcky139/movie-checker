@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       diagnose_cinema109:
-        description: Measure DNS, TCP, TLS, and HTTP timing for 109 Cinemas Nagoya
+        description: Compare the two official 109 Cinemas Nagoya schedule hosts
         type: boolean
         default: false
 
@@ -18,15 +18,32 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - name: Measure 109 Cinemas connection
+      - name: Compare official 109 Cinemas schedule hosts
         run: |
           screening_date=$(TZ=Asia/Tokyo date +%F)
-          curl --disable --silent --show-error --fail --http1.1 \
-            --max-time 15 --max-filesize 2097152 --output /dev/null \
-            --user-agent 'movie-checker/1.0 (+https://github.com/gmcky139/movie-checker)' \
-            --header 'Accept: text/html' \
-            --write-out 'HTTP=%{http_code}\nDNS=%{time_namelookup}s\nTCP=%{time_connect}s\nTLS=%{time_appconnect}s\nfirst_byte=%{time_starttransfer}s\ntotal=%{time_total}s\n' \
-            "https://cinema.109cinemas.net/cgi-bin/pc/site/det.cgi?tsc=1149&ymd=${screening_date}"
+          schedule_html=$(mktemp)
+          trap 'rm -f "$schedule_html"' EXIT
+
+          measure_connection() {
+            curl --disable --silent --show-error --fail --http1.1 \
+              --max-time 15 --max-filesize 2097152 --output "$1" \
+              --user-agent 'movie-checker/1.0 (+https://github.com/gmcky139/movie-checker)' \
+              --header 'Accept: text/html' \
+              --write-out 'HTTP=%{http_code}\nDNS=%{time_namelookup}s\nTCP=%{time_connect}s\nTLS=%{time_appconnect}s\nfirst_byte=%{time_starttransfer}s\ntotal=%{time_total}s\n' \
+              "$2"
+          }
+
+          printf '%s\n' 'Current provider (cinema.109cinemas.net)'
+          current_status=0
+          measure_connection /dev/null \
+            "https://cinema.109cinemas.net/cgi-bin/pc/site/det.cgi?tsc=1149&ymd=${screening_date}" || current_status=$?
+          printf 'curl exit code: %s\n' "$current_status"
+
+          printf '%s\n' 'Official theater schedule (109cinemas.net)'
+          measure_connection "$schedule_html" \
+            "https://109cinemas.net/nagoya/schedules/${screening_date//-/}.html?theater_code=A1"
+          grep -Fq "${screening_date} - 上映スケジュール | 109シネマズ名古屋" "$schedule_html"
+          printf 'Verified the Nagoya schedule page for %s\n' "$screening_date"
 
   validate:
     if: ${{ !inputs.diagnose_cinema109 }}
