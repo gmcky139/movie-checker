@@ -1,7 +1,128 @@
 import { encode } from "iconv-lite";
-import { decodeCinema109Html, parseCinema109Html } from "../../scripts/providers/cinema109-nagoya";
+import {
+  createCinema109Provider,
+  decodeCinema109Html,
+  parseCinema109Html,
+} from "../../scripts/providers/cinema109-nagoya";
+import { SafeHttpClient } from "../../scripts/providers/http-client";
 
 const sourceUrl = "https://cinema.109cinemas.net/cgi-bin/pc/site/det.cgi?tsc=1149&ymd=2026-07-31";
+
+const entryUrl = "https://109cinemas.net/nagoya/";
+const dailyPath = "/nagoya/schedules/20260731.html?theater_code=A1";
+const dailyUrl = new URL(dailyPath, entryUrl).href;
+const ticketUrl = "https://cinema.109cinemas.net/cgi-bin/pc/resv/resv_shw_ppt.cgi?tsc=A1&stt=0900";
+
+function dailyPage(date: string, reservation = ticketUrl): string {
+  return `<!doctype html><title>${date} - 上映スケジュール | 109シネマズ名古屋</title>
+    <h1><time>${date.replaceAll("-", "/")}</time></h1>
+    <article>
+      <header><a href="/movies/123.html">
+        <h2>作品A[字幕]</h2><p lang="en">SUB]Film A</p>
+      </a></header>
+      <ul class="timetable">
+        <li class="theatre"><a>シアター<span>5</span></a> ScreenX <br><small>115分</small></li>
+        <li class="check_date"><a href="${reservation}">
+          <time class="start">09:00</time>~<time class="end">11:10</time>
+          <div class="remaining">残りわずか</div></a></li>
+        <li><time class="start">12:00</time>~<time class="end">14:10</time>
+          <div class="close">販売終了</div></li>
+      </ul>
+      <ul class="timetable">
+        <li class="theatre"><a>シアター<span>2</span></a> 2D <small>115分</small></li>
+        <li><time class="start">22:00</time>~<time class="end">24:10</time>
+          <div class="soldout">売り切れ</div></li>
+      </ul>
+    </article>`;
+}
+
+describe("109 Cinemas Nagoya daily schedule", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("fetches only published Nagoya links for requested dates, including an iframe", async () => {
+    const index = `<!doctype html>
+      <iframe src="${dailyPath}"></iframe>
+      <a href="${dailyPath}">7/31</a>
+      <a href="schedules/20260801.html?theater_code=A1">8/1</a>
+      <a href="schedules/20260802.html?theater_code=B2">別館</a>
+      <a href="https://example.org/nagoya/schedules/20260802.html?theater_code=A1">外部</a>
+      <a href="schedules/20260803.html?theater_code=A1">8/3</a>`;
+    const fetchMock = vi.fn(async (url: URL) => {
+      const body =
+        url.href === entryUrl
+          ? index
+          : dailyPage(url.href === dailyUrl ? "2026-07-31" : "2026-08-01");
+      return new Response(body, { headers: { "Content-Type": "text/html; charset=UTF-8" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await createCinema109Provider(new SafeHttpClient()).fetch(
+      ["2026-07-31", "2026-08-01", "2026-08-02"],
+      "2026-07-31T00:00:00Z",
+    );
+    expect(fetchMock.mock.calls.map(([url]) => url.href)).toEqual([
+      entryUrl,
+      dailyUrl,
+      "https://109cinemas.net/nagoya/schedules/20260801.html?theater_code=A1",
+    ]);
+    expect(result.screenings).toHaveLength(6);
+    expect(result.screenings[0]).toMatchObject({
+      date: "2026-07-31",
+      rawTitle: "作品A[字幕]",
+      alternateTitle: "SUB]Film A",
+      durationMinutes: 115,
+      screenName: "シアター5",
+      formatLabel: "ScreenX",
+      startTime: "09:00",
+      endTime: "11:10",
+      salesStatus: "残りわずか",
+      reservationUrl: ticketUrl,
+      detailUrl: "https://109cinemas.net/movies/123.html",
+      sourceUrl: dailyUrl,
+    });
+    expect(result.screenings[1]?.reservationUrl).toBeUndefined();
+    expect(result.screenings[1]?.salesStatus).toBe("販売終了");
+    expect(result.screenings[2]).toMatchObject({
+      screenName: "シアター2",
+      formatLabel: "2D",
+      endTime: "00:10",
+      endsNextDay: true,
+      salesStatus: "売り切れ",
+    });
+    expect(result.screenings[2]?.reservationUrl).toBeUndefined();
+    expect(result.screenings[3]?.date).toBe("2026-08-01");
+  });
+
+  it("fails the provider when the index contains no requested schedule", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }),
+    );
+    await expect(
+      createCinema109Provider(new SafeHttpClient()).fetch(["2026-07-31"], "2026-07-31T00:00:00Z"),
+    ).rejects.toThrow(/no screenings/u);
+  });
+
+  it("keeps the time when a ticket link is unsafe", () => {
+    const rows = parseCinema109Html(
+      dailyPage("2026-07-31", "javascript:alert(1)"),
+      "2026-07-31",
+      dailyUrl,
+    );
+    expect(rows[0]?.startTime).toBe("09:00");
+    expect(rows[0]?.reservationUrl).toBeUndefined();
+  });
+
+  it("rejects the wrong date, another theater and damaged showtimes", () => {
+    const html = dailyPage("2026-07-31");
+    expect(() => parseCinema109Html(html, "2026-08-01", dailyUrl)).toThrow(/date/u);
+    expect(() =>
+      parseCinema109Html(html.replace("名古屋", "別館"), "2026-07-31", dailyUrl),
+    ).toThrow(/theater/u);
+    expect(() => parseCinema109Html(html.replace("11:10", "不明"), "2026-07-31", dailyUrl)).toThrow(
+      /clock/u,
+    );
+  });
+});
 
 function fixture(reservationUrl: string): string {
   return `<!doctype html><html><body><div class="com_schedule_body1">

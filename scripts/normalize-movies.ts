@@ -15,6 +15,8 @@ export const TITLE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   "SPIDER-MAN: BRAND NEW DAY": "Spider-Man: Brand New Day",
   "Spider-Man/Brand New Day": "Spider-Man: Brand New Day",
   "スパイダーマン ブランド・ニュー・デイ": "スパイダーマン: ブランド・ニュー・デイ",
+  // 109 uses a slash where the other Infinity Vision listing uses a space.
+  "アベンジャーズ ドゥームズデイ": "アベンジャーズ/ドゥームズデイ",
   // Both theaters' entries for each of these titles matched the same TMDB movie.
   "GROTESQQQUE -グロテスク": "GROTESQQQUE グロテスク",
   "ヴェリティ 真実": "ヴェリティ/真実",
@@ -54,6 +56,7 @@ const TRUNCATED_TITLE_ALIASES: Readonly<Record<string, string>> = Object.freeze(
 const TRUNCATED_TITLE_END = /\.\.\.(?:\[ODS\])?$/u;
 
 const FORMAT_PATTERNS: Array<[RegExp, string]> = [
+  [/^IV(?=・SCREENX(?:・|$))|Infinity Vision/giu, "Infinity Vision"],
   [/日本語字幕(?:付き)?/giu, "日本語字幕"],
   [/IMAXレーザー/giu, "IMAXレーザー"],
   [/SCREENX/giu, "SCREENX"],
@@ -242,7 +245,7 @@ function selectAlternateTitle(screenings: RawScreening[]): string | undefined {
   for (const { alternateTitle } of screenings) {
     if (!alternateTitle) continue;
     const title = normalizeSpacing(alternateTitle).replace(
-      /^(?:(?:SUB|IMAX)\]\s*|(?:SUB|JPN)\s+)/u,
+      /^(?:(?:SUB|DUB|IMAX|IV|SCREENX)\]\s*)+|^(?:SUB|JPN)\s+/u,
       "",
     );
     if (title && !TRUNCATED_TITLE_END.test(title)) {

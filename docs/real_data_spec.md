@@ -93,12 +93,13 @@ Pagesをそのまま維持する。
 
 - provider ID: `cinema109-nagoya`
 - theater ID: 実装中の既存IDを維持する
-- 基本取得URL:
-  `https://cinema.109cinemas.net/cgi-bin/pc/site/det.cgi?tsc=1149&ymd=YYYY-MM-DD`
-- 文字コード: EUC-JPを想定し、UTF-8へ安全に変換してから解析する
+- 日付一覧: `https://109cinemas.net/nagoya/`
+- 日別ページ: 日付一覧に掲載された `/nagoya/schedules/YYYYMMDD.html?theater_code=A1` のリンク
+- 文字コード: 公式トップと日別ページはUTF-8。従来のEUC-JP形式にも対応する。
 
-日付ごとの公式HTMLから、作品名、上映日、開始・終了時刻、スクリーン、上映形式、販売状態、
-公式レスポンスに含まれる安全な予約URLを取得する。
+対象3日間のうち日別リンクが掲載された日だけを取得し、ページの劇場名と上映日を確認する。
+各作品のスクリーンごとに開始・終了時刻、上映形式、販売状態を読み取る。
+上映回の予約先には公式HTMLに掲載された安全なリンクを使用する。
 
 ### 5.2 ミッドランドスクエアシネマ
 
@@ -674,7 +675,7 @@ docker compose down
 - 許可外予約URLの破棄
 - 同一上映の重複除去
 
-109シネマズではEUC-JP変換、ミッドランドではJavaScript非実行のリンク抽出、イオンでは
+109シネマズでは日別リンクの選別、UTF-8解析と従来のEUC-JP変換、ミッドランドではJavaScript非実行のリンク抽出、イオンでは
 ISO日時から日本時間への変換を個別にテストする。
 
 ### 19.2 HTTPテスト

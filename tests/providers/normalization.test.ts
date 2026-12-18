@@ -30,6 +30,25 @@ function normalizeListings(titles: string[], reverse = false, alternateTitles: s
 }
 
 describe("real movie normalization", () => {
+  it("groups 109 Cinemas IV ScreenX variants without stripping a sequel number", () => {
+    const data = normalizeListings(
+      [
+        "アベンジャーズ/ドゥームズデイ[IV・SCREENX・字幕]",
+        "【Infinity Vision】(吹替)アベンジャーズ ドゥームズデイ",
+      ],
+      false,
+      ["SUB]IV]SCREENX]Film A", "DUB]Film A"],
+    );
+    expect(data.movies).toHaveLength(1);
+    expect(data.movies[0]).toMatchObject({
+      title: "アベンジャーズ/ドゥームズデイ",
+      alternateTitle: "Film A",
+    });
+    expect(data.screenings[0]?.formatLabel).toBe("Infinity Vision・SCREENX・字幕");
+    expect(data.screenings[1]?.formatLabel).toBe("Infinity Vision・吹替");
+    expect(normalizeMovieTitle("作品A[IV]").title).toBe("作品A[IV]");
+  });
+
   it("uses a consistent official alternate title after removing screening prefixes", () => {
     const same = ["IMAX]FILM A", "JPN Film A"];
     const inputs = ["映画A[IMAX]", "吹替 映画A"];
