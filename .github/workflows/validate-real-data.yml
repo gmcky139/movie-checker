@@ -29,8 +29,19 @@ jobs:
               --max-time 15 --max-filesize 2097152 --output "$1" \
               --user-agent 'movie-checker/1.0 (+https://github.com/gmcky139/movie-checker)' \
               --header 'Accept: text/html' \
-              --write-out 'HTTP=%{http_code}\nDNS=%{time_namelookup}s\nTCP=%{time_connect}s\nTLS=%{time_appconnect}s\nfirst_byte=%{time_starttransfer}s\ntotal=%{time_total}s\n' \
-              "$2"
+              --write-out 'peer=%{remote_ip}\nHTTP=%{http_code}\nDNS=%{time_namelookup}s\nTCP=%{time_connect}s\nTLS=%{time_appconnect}s\nfirst_byte=%{time_starttransfer}s\ntotal=%{time_total}s\n' \
+              "$2" &
+            local curl_pid=$!
+            # Observe only this request's socket, without sending any extra requests.
+            while kill -0 "$curl_pid" 2>/dev/null; do
+              ss -Hntop 'dport = :443' | awk -v pid="$curl_pid" '
+                index($0, "pid=" pid ",") && $1 == "SYN-SENT" {
+                  match($0, /timer:[^[:space:]]+/)
+                  print $1, "peer=" $5, substr($0, RSTART, RLENGTH)
+                }'
+              sleep 1
+            done
+            wait "$curl_pid"
           }
 
           printf '%s\n' 'Current provider (cinema.109cinemas.net)'
