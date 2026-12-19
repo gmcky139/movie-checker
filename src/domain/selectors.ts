@@ -17,12 +17,20 @@ export function getMoviesForDate(data: AppData, date: string): Movie[] {
   return data.movies.filter((movie) => movieIds.has(movie.id));
 }
 
+export function findMovieById(movies: Movie[], id: string): Movie | undefined {
+  return movies.find((movie) => movie.id === id || movie.aliases?.some((alias) => alias.id === id));
+}
+
 export function searchMovies(movies: Movie[], query: string): Movie[] {
   const normalized = query.trim().toLocaleLowerCase("ja-JP");
   if (!normalized) {
     return [...movies];
   }
-  return movies.filter((movie) => movie.title.toLocaleLowerCase("ja-JP").includes(normalized));
+  return movies.filter(
+    (movie) =>
+      movie.title.toLocaleLowerCase("ja-JP").includes(normalized) ||
+      movie.aliases?.some((alias) => alias.title.toLocaleLowerCase("ja-JP").includes(normalized)),
+  );
 }
 
 export function getTheatersForMovie(data: AppData, movieId: string, date: string): Theater[] {

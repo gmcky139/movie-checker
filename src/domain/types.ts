@@ -25,6 +25,7 @@ export type DataSourceStatus = {
 export type Movie = {
   id: string;
   title: string;
+  aliases?: { id: string; title: string }[];
   originalTitle?: string;
   synopsis?: string;
   durationMinutes?: number;

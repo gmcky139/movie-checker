@@ -25,7 +25,8 @@ const TMDB_DECORATION_PATTERNS: readonly RegExp[] = [
   /\s*[<＜]ファミリーシアター[>＞]\s*$/u,
   /\s*[[【(（][^\]】)）]*(?:SCREENX|字幕|吹替|グリーティング付|おこさまシネマ|舞台挨拶)[^\]】)）]*[\]】)）]\s*/giu,
   /\s*\[ODS\]\s*$/iu,
-  /\s*(?:公開記念\s*)?舞台挨拶(?:\s*(?:全国同時生中継|中継|付き))?\s*$/u,
+  /^舞台挨拶中継付き\)\s*/u,
+  /\s*(?:(?:公開記念|特大ヒット御礼)\s*)?舞台挨拶(?:\s*(?:全国同時生中継|中継|付き))?\s*$/u,
   /\s*トークイベント上映\s*$/u,
   /\s*(?:4K(?:\s*(?:デジタル)?(?:リマスター|レストア))?(?:版)?|再上映|リテイク版)\s*$/iu,
 ];
@@ -35,11 +36,23 @@ function stripOuterTitleQuotes(value: string): string {
   return match?.[1] ?? match?.[2] ?? value.trim();
 }
 
-export function tmdbSearchTitle(title: string): string {
+export function splitScreeningTitle(title: string): { title: string; label: string } {
   let query = title.normalize("NFKC").trim();
-  for (const pattern of TMDB_DECORATION_PATTERNS) query = query.replace(pattern, " ").trim();
+  const labels: string[] = [];
+  for (const pattern of TMDB_DECORATION_PATTERNS) {
+    query = query
+      .replace(pattern, (match) => {
+        labels.push(match.trim().replace(/^舞台挨拶中継付き\)$/u, "舞台挨拶中継付き"));
+        return " ";
+      })
+      .trim();
+  }
   query = stripOuterTitleQuotes(query).replace(/\s+/gu, " ").trim();
-  return query || title;
+  return query ? { title: query, label: labels.join("・") } : { title, label: "" };
+}
+
+export function tmdbSearchTitle(title: string): string {
+  return splitScreeningTitle(title).title;
 }
 
 // Only controlled title variants are queried. Candidate titles must still pass exact normalized matching.

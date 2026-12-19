@@ -1,5 +1,15 @@
 import type { Movie } from "../src/domain/types";
-import type { NormalizedRealData } from "../scripts/normalize-movies";
+import {
+  deterministicMovieId,
+  normalizeRealData,
+  type NormalizedRealData,
+} from "../scripts/normalize-movies";
+import {
+  findMovieById,
+  getMoviesForDate,
+  getMoviesForTheater,
+  searchMovies,
+} from "../src/domain/selectors";
 import type { TmdbApi } from "../scripts/tmdb-client";
 import { TMDB_MATCH_RULES, TMDB_OVERRIDES, tmdbSearchTitle } from "../scripts/tmdb-overrides";
 import {
@@ -18,7 +28,7 @@ const configuration = {
 
 function movie(title: string): Movie {
   return {
-    id: `movie-${title.length}`,
+    id: deterministicMovieId(title),
     title,
     genres: [],
     posterPath: "images/posters/placeholder.svg",
@@ -306,6 +316,61 @@ describe("conservative TMDB poster matching", () => {
     );
   });
 
+  it("merges confirmed matches while retaining event details, links and distinct shows", async () => {
+    const title = "人生を変えたコント";
+    const label = "公開記念舞台挨拶 全国同時生中継";
+    const event = `『${title}』${label}`;
+    const api = new FakeApi({
+      [title]: [candidate(1790602, title)],
+      "Film A": [candidate(1790602, title, "2026-01-01", "Film A")],
+      "Film B": [candidate(2, "Film B")],
+    });
+    const date = "2026-12-19";
+    const ticket = "https://109cinemas.net/nagoya/";
+    const row = {
+      rawTitle: title,
+      providerId: "a",
+      theaterId: "a",
+      theaterName: "A",
+      date,
+      startTime: "10:30",
+      endTime: "12:00",
+      screenName: "1",
+      sourceUrl: ticket,
+    };
+    const rows = [
+      row,
+      { ...row, rawTitle: "Film A", reservationUrl: ticket, salesStatus: "販売中" },
+      { ...row, rawTitle: "Film A", screenName: "2" },
+      { ...row, rawTitle: event, formatLabel: "字幕", theaterId: "b" },
+      { ...row, rawTitle: "Film B" },
+      { ...row, rawTitle: "未照合" },
+    ];
+    const generate = (listings: typeof rows) =>
+      enrichMoviesWithTmdb(
+        normalizeRealData(listings, [], [date], "2026-12-19T00:00:00.000Z", []),
+        { api },
+      );
+    const result = await generate(rows);
+    expect(await generate([...rows].reverse())).toEqual(result);
+    expect(result.posterCoverage).toMatchObject({
+      eligibleCount: 3,
+      matchedCount: 2,
+      unmatchedTitles: ["未照合"],
+    });
+    expect(getMoviesForDate(result, date)).toHaveLength(3);
+    const merged = findMovieById(result.movies, deterministicMovieId(event));
+    expect(merged?.tmdbId).toBe(1790602);
+    expect(findMovieById(result.movies, deterministicMovieId(title))).toBe(merged);
+    expect(searchMovies(result.movies, "舞台挨拶")).toEqual([merged]);
+    expect(getMoviesForTheater(result, "b", date)).toEqual([merged]);
+    const shows = result.screenings.filter((screening) => screening.movieId === merged?.id);
+    expect(shows).toHaveLength(3);
+    expect(shows[0]).toMatchObject({ screenName: "1", ticketUrl: ticket, salesStatus: "販売中" });
+    expect(shows[1]?.screenName).toBe("2");
+    expect(shows.map((show) => show.formatLabel)).toEqual([undefined, undefined, `字幕・${label}`]);
+  });
+
   it("matches the reviewed December releases and preserves event titles", async () => {
     const gavan = "Vシネクスト超宇宙刑事ギャバン インフィニティ...[ODS]";
     const gavanFull = "超宇宙刑事ギャバン インフィニティVSライヤ";
@@ -349,10 +414,14 @@ describe("conservative TMDB poster matching", () => {
       1741752,
       910850,
       1790602,
-      1653140,
       undefined,
       undefined,
     ]);
+    const vivantEvent = "『VIVANT』公開記念舞台挨拶 全国同時生中継";
+    expect(result.movies[0]?.aliases).toEqual([
+      { id: deterministicMovieId(vivantEvent), title: vivantEvent },
+    ]);
+    expect(result.movies[0]?.title).toBe("VIVANT");
     expect(result.movies[5]?.title).toBe(event);
     expect(result.posterCoverage?.unmatchedTitles).toEqual([gavan, gavan]);
   });

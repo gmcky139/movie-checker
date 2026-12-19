@@ -8,7 +8,11 @@ import { createScreeningList } from "../components/screening-list";
 import { SampleDataProvider } from "../data/sample-data-provider";
 import { formatLongDate, formatMinutes, getTokyoDate } from "../domain/date";
 import { scheduleLinkNotice } from "../domain/presentation";
-import { getScreeningsForMovieAtTheater, getTheatersForMovie } from "../domain/selectors";
+import {
+  findMovieById,
+  getScreeningsForMovieAtTheater,
+  getTheatersForMovie,
+} from "../domain/selectors";
 import { homeUrl, movieUrl, readId, readSearchState, theaterUrl } from "../domain/urls";
 
 export async function runMovieDetailPage(): Promise<void> {
@@ -29,7 +33,7 @@ export async function runMovieDetailPage(): Promise<void> {
     });
     main.append(back);
 
-    const movie = data.movies.find((item) => item.id === movieId);
+    const movie = findMovieById(data.movies, movieId);
     if (!movie) {
       main.append(
         createEmptyState(
