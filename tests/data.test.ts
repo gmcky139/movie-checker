@@ -60,6 +60,19 @@ describe("sample data", () => {
     expect(errors.some((error) => error.includes("Unknown movie reference"))).toBe(true);
   });
 
+  it("rejects invalid aliases, conflicting detail URLs and repeated TMDB IDs", async () => {
+    const data = createSampleData(now);
+    const [first, second, third] = data.movies;
+    if (!first || !second || !third) throw new Error("Missing sample movies");
+    first.aliases = [{ id: second.id, title: "別表記" }];
+    first.tmdbId = second.tmdbId = 123;
+    third.aliases = [{ id: "bad id", title: "" }];
+    const errors = await validateAppData(data, { now, checkPosters: false });
+    expect(errors).toContain(`Duplicate movie IDs: ${second.id}`);
+    expect(errors).toContain("Duplicate TMDB IDs: 123");
+    expect(errors).toContain("movies[2].aliases is invalid");
+  });
+
   it("reports missing required fields without throwing", async () => {
     const data = createSampleData(now);
     const broken: unknown = {

@@ -25,8 +25,10 @@ const TMDB_DECORATION_PATTERNS: readonly RegExp[] = [
   /\s*[<＜]ファミリーシアター[>＞]\s*$/u,
   /\s*[[【(（][^\]】)）]*(?:SCREENX|字幕|吹替|グリーティング付|おこさまシネマ|舞台挨拶)[^\]】)）]*[\]】)）]\s*/giu,
   /\s*\[ODS\]\s*$/iu,
-  /\s*(?:舞台挨拶(?:全国同時生中継|中継|付き)?|トークイベント上映)\s*$/u,
-  /\s*(?:4K(?:\s*(?:デジタル)?(?:リマスター|レストア))?(?:版)?|再上映)\s*$/iu,
+  /^舞台挨拶中継付き\)\s*/u,
+  /\s*(?:(?:公開記念|特大ヒット御礼)\s*)?舞台挨拶(?:\s*(?:全国同時生中継|中継|付き))?\s*$/u,
+  /\s*トークイベント上映\s*$/u,
+  /\s*(?:4K(?:\s*(?:デジタル)?(?:リマスター|レストア))?(?:版)?|再上映|リテイク版)\s*$/iu,
 ];
 
 function stripOuterTitleQuotes(value: string): string {
@@ -34,15 +36,40 @@ function stripOuterTitleQuotes(value: string): string {
   return match?.[1] ?? match?.[2] ?? value.trim();
 }
 
-export function tmdbSearchTitle(title: string): string {
+export function splitScreeningTitle(title: string): { title: string; label: string } {
   let query = title.normalize("NFKC").trim();
-  for (const pattern of TMDB_DECORATION_PATTERNS) query = query.replace(pattern, " ").trim();
+  const labels: string[] = [];
+  for (const pattern of TMDB_DECORATION_PATTERNS) {
+    query = query
+      .replace(pattern, (match) => {
+        labels.push(match.trim().replace(/^舞台挨拶中継付き\)$/u, "舞台挨拶中継付き"));
+        return " ";
+      })
+      .trim();
+  }
   query = stripOuterTitleQuotes(query).replace(/\s+/gu, " ").trim();
-  return query || title;
+  return query ? { title: query, label: labels.join("・") } : { title, label: "" };
+}
+
+export function tmdbSearchTitle(title: string): string {
+  return splitScreeningTitle(title).title;
 }
 
 // Only controlled title variants are queried. Candidate titles must still pass exact normalized matching.
 export const TMDB_MATCH_RULES: Readonly<Record<string, TmdbMatchRule>> = Object.freeze({
+  // The Japanese December releases share their titles with older films.
+  VIVANT: { query: "VIVANT", releaseYear: 2026 },
+  風林火山: { query: "風林火山", releaseYear: 2026 },
+  "ミラ・ジョヴォヴィッチ in プロテクター": {
+    query: "Protector",
+    releaseYear: 2026,
+  },
+  // The shortened listing also fits other 2026 Gavan releases. Require the VS ライヤ page.
+  "Vシネクスト超宇宙刑事ギャバン インフィニティ...[ODS]": {
+    query: "超宇宙刑事ギャバン インフィニティVSライヤ",
+    releaseYear: 2026,
+    officialUrl: "https://109cinemas.net/movies/6001.html",
+  },
   "1971、ハイジャック事件": {
     query: "하이재킹",
     // Region JP reports the Japanese theatrical release year for this 2024 Korean film.

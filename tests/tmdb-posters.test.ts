@@ -1,5 +1,15 @@
 import type { Movie } from "../src/domain/types";
-import type { NormalizedRealData } from "../scripts/normalize-movies";
+import {
+  deterministicMovieId,
+  normalizeRealData,
+  type NormalizedRealData,
+} from "../scripts/normalize-movies";
+import {
+  findMovieById,
+  getMoviesForDate,
+  getMoviesForTheater,
+  searchMovies,
+} from "../src/domain/selectors";
 import type { TmdbApi } from "../scripts/tmdb-client";
 import { TMDB_MATCH_RULES, TMDB_OVERRIDES, tmdbSearchTitle } from "../scripts/tmdb-overrides";
 import {
@@ -18,7 +28,7 @@ const configuration = {
 
 function movie(title: string): Movie {
   return {
-    id: `movie-${title.length}`,
+    id: deterministicMovieId(title),
     title,
     genres: [],
     posterPath: "images/posters/placeholder.svg",
@@ -293,6 +303,10 @@ describe("conservative TMDB poster matching", () => {
     expect(tmdbSearchTitle("作品A 再上映")).toBe("作品A");
     expect(tmdbSearchTitle("作品A[字幕・SCREENX]")).toBe("作品A");
     expect(tmdbSearchTitle("作品A 舞台挨拶中継")).toBe("作品A");
+    expect(tmdbSearchTitle("『作品A』公開記念舞台挨拶 全国同時生中継")).toBe("作品A");
+    expect(tmdbSearchTitle("「作品B」リテイク版")).toBe("作品B");
+    expect(tmdbSearchTitle("リテイク版の作り方")).toBe("リテイク版の作り方");
+    expect(tmdbSearchTitle("「作品C」ライブビューイング")).toBe("「作品C」ライブビューイング");
     expect(tmdbSearchTitle("怪談(午前十時の映画祭16)")).toBe("怪談");
     expect(tmdbSearchTitle("月イチ35mmフィルム上映 『魔性の夏 四谷怪談より』")).toBe(
       "魔性の夏 四谷怪談より",
@@ -300,6 +314,116 @@ describe("conservative TMDB poster matching", () => {
     expect(tmdbSearchTitle("スパイダーマン...[SCREENX・吹替][グリーティング付]")).toBe(
       "スパイダーマン...",
     );
+  });
+
+  it("merges confirmed matches while retaining event details, links and distinct shows", async () => {
+    const title = "人生を変えたコント";
+    const label = "公開記念舞台挨拶 全国同時生中継";
+    const event = `『${title}』${label}`;
+    const api = new FakeApi({
+      [title]: [candidate(1790602, title)],
+      "Film A": [candidate(1790602, title, "2026-01-01", "Film A")],
+      "Film B": [candidate(2, "Film B")],
+    });
+    const date = "2026-12-19";
+    const ticket = "https://109cinemas.net/nagoya/";
+    const row = {
+      rawTitle: title,
+      providerId: "a",
+      theaterId: "a",
+      theaterName: "A",
+      date,
+      startTime: "10:30",
+      endTime: "12:00",
+      screenName: "1",
+      sourceUrl: ticket,
+    };
+    const rows = [
+      row,
+      { ...row, rawTitle: "Film A", reservationUrl: ticket, salesStatus: "販売中" },
+      { ...row, rawTitle: "Film A", screenName: "2" },
+      { ...row, rawTitle: event, formatLabel: "字幕", theaterId: "b" },
+      { ...row, rawTitle: "Film B" },
+      { ...row, rawTitle: "未照合" },
+    ];
+    const generate = (listings: typeof rows) =>
+      enrichMoviesWithTmdb(
+        normalizeRealData(listings, [], [date], "2026-12-19T00:00:00.000Z", []),
+        { api },
+      );
+    const result = await generate(rows);
+    expect(await generate([...rows].reverse())).toEqual(result);
+    expect(result.posterCoverage).toMatchObject({
+      eligibleCount: 3,
+      matchedCount: 2,
+      unmatchedTitles: ["未照合"],
+    });
+    expect(getMoviesForDate(result, date)).toHaveLength(3);
+    const merged = findMovieById(result.movies, deterministicMovieId(event));
+    expect(merged?.tmdbId).toBe(1790602);
+    expect(findMovieById(result.movies, deterministicMovieId(title))).toBe(merged);
+    expect(searchMovies(result.movies, "舞台挨拶")).toEqual([merged]);
+    expect(getMoviesForTheater(result, "b", date)).toEqual([merged]);
+    const shows = result.screenings.filter((screening) => screening.movieId === merged?.id);
+    expect(shows).toHaveLength(3);
+    expect(shows[0]).toMatchObject({ screenName: "1", ticketUrl: ticket, salesStatus: "販売中" });
+    expect(shows[1]?.screenName).toBe("2");
+    expect(shows.map((show) => show.formatLabel)).toEqual([undefined, undefined, `字幕・${label}`]);
+  });
+
+  it("matches the reviewed December releases and preserves event titles", async () => {
+    const gavan = "Vシネクスト超宇宙刑事ギャバン インフィニティ...[ODS]";
+    const gavanFull = "超宇宙刑事ギャバン インフィニティVSライヤ";
+    const gundam = "機動戦士ガンダム 閃光のハサウェイ キルケーの魔女";
+    const event = "『人生を変えたコント』公開記念舞台挨拶 全国同時生中継";
+    const api = new FakeApi({
+      VIVANT: [
+        candidate(1130079, "Vivant", "2023-05-23"),
+        candidate(1653140, "VIVANT", "2026-12-04"),
+      ],
+      風林火山: [
+        candidate(49363, "風林火山", "1969-03-01"),
+        candidate(478798, "風林火山", "2026-12-11"),
+      ],
+      Protector: [
+        candidate(1, "Protector", "1985-06-15"),
+        candidate(1383731, "Protector", "2026-02-20"),
+      ],
+      [gavanFull]: [candidate(1741752, gavanFull, "2026-12-11")],
+      [gundam]: [candidate(910850, gundam, "2026-01-30")],
+      人生を変えたコント: [candidate(1790602, "人生を変えたコント", "2026-12-18")],
+    });
+    const result = await enrichMoviesWithTmdb(
+      data([
+        movie("VIVANT"),
+        movie("風林火山"),
+        movie("ミラ・ジョヴォヴィッチ in プロテクター"),
+        { ...movie(gavan), officialUrl: "https://109cinemas.net/movies/6001.html" },
+        movie(`「${gundam}」リテイク版`),
+        movie(event),
+        movie("『VIVANT』公開記念舞台挨拶 全国同時生中継"),
+        { ...movie(gavan), officialUrl: "https://109cinemas.net/movies/1234.html" },
+        movie(gavan),
+      ]),
+      { api },
+    );
+    expect(result.movies.map((item) => item.tmdbId)).toEqual([
+      1653140,
+      478798,
+      1383731,
+      1741752,
+      910850,
+      1790602,
+      undefined,
+      undefined,
+    ]);
+    const vivantEvent = "『VIVANT』公開記念舞台挨拶 全国同時生中継";
+    expect(result.movies[0]?.aliases).toEqual([
+      { id: deterministicMovieId(vivantEvent), title: vivantEvent },
+    ]);
+    expect(result.movies[0]?.title).toBe("VIVANT");
+    expect(result.movies[5]?.title).toBe(event);
+    expect(result.posterCoverage?.unmatchedTitles).toEqual([gavan, gavan]);
   });
 
   it("matches current restorations, abbreviated official titles, and reviewed alternate names", async () => {

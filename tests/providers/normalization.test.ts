@@ -7,11 +7,17 @@ import type { DataSourceStatus, Theater } from "../../src/domain/types";
 import type { RawScreening } from "../../scripts/providers/types";
 import { validateAppData } from "../../scripts/validate-data";
 
-function normalizeListings(titles: string[], reverse = false, alternateTitles: string[] = []) {
+function normalizeListings(
+  titles: string[],
+  reverse = false,
+  alternateTitles: string[] = [],
+  detailUrls: string[] = [],
+) {
   const date = "2026-07-31";
   const screenings = titles.map((rawTitle, index): RawScreening => ({
     rawTitle,
     alternateTitle: alternateTitles[index],
+    detailUrl: detailUrls[index],
     providerId: `provider-${index}`,
     theaterId: `theater-${index}`,
     theaterName: `映画館${index + 1}`,
@@ -30,6 +36,45 @@ function normalizeListings(titles: string[], reverse = false, alternateTitles: s
 }
 
 describe("real movie normalization", () => {
+  it("groups Japanese PART suffixes without confusing sequels or words ending in PART", () => {
+    const full = "デューン 砂の惑星 PART3";
+    const variant = "デューン 砂の惑星PART 3";
+    const titles = [full, variant, "デューン 砂の惑星 PART 2", "APART 3"];
+    const data = normalizeListings(titles);
+    expect(data.movies.map((movie) => movie.title).sort()).toEqual(
+      [full, "デューン 砂の惑星 PART2", "APART 3"].sort(),
+    );
+    expect(data.movies.find((movie) => movie.title === full)?.aliases).toEqual([
+      { title: variant, id: deterministicMovieId(variant) },
+    ]);
+    expect(normalizeListings(titles, true)).toEqual(data);
+  });
+
+  it("requires the reviewed 109 page and no competing tour for a shortened live broadcast", () => {
+    const short = "TOMORROW X TOGETHER WORLD TOUR...[ODS]";
+    const full = "「TOMORROW X TOGETHER WORLD TOUR <STEAL THE WIND>」ライブビューイング";
+    const url = "https://109cinemas.net/movies/5939.html";
+    const listings = (urls: string[], extra: string[] = []) =>
+      normalizeListings([short, full, ...extra], false, [], urls);
+    const result = listings([url]);
+    expect(result.movies.map((movie) => movie.title)).toEqual([full]);
+    expect(result.screenings.map((row) => row.movieId)).toEqual([
+      deterministicMovieId(full),
+      deterministicMovieId(full),
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(listings([]).movies).toHaveLength(2);
+      expect(listings(["https://109cinemas.net/movies/1234.html"]).movies).toHaveLength(2);
+      expect(
+        listings([url], ["「TOMORROW X TOGETHER WORLD TOUR <OTHER>」ライブビューイング"]).movies,
+      ).toHaveLength(3);
+      expect(warn).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("groups 109 Cinemas IV ScreenX variants without stripping a sequel number", () => {
     const data = normalizeListings(
       [

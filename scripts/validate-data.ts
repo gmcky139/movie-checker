@@ -97,6 +97,20 @@ function validateMovie(
     valid = false;
   }
   if (
+    value.aliases !== undefined &&
+    (!Array.isArray(value.aliases) ||
+      !value.aliases.every(
+        (alias) =>
+          isRecord(alias) &&
+          isNonEmptyString(alias.id) &&
+          ID_PATTERN.test(alias.id) &&
+          isNonEmptyString(alias.title),
+      ))
+  ) {
+    errors.push(`${label}.aliases is invalid`);
+    valid = false;
+  }
+  if (
     (mode === "sample" && !isNonEmptyString(value.synopsis)) ||
     (value.synopsis !== undefined && !isNonEmptyString(value.synopsis))
   ) {
@@ -480,7 +494,11 @@ export async function validateAppData(
     }
   }
   for (const [label, ids] of [
-    ["movie", movies.map((movie) => movie.id)],
+    [
+      "movie",
+      movies.flatMap((movie) => [movie.id, ...(movie.aliases ?? []).map((alias) => alias.id)]),
+    ],
+    ["TMDB", movies.flatMap((movie) => (movie.tmdbId ? [String(movie.tmdbId)] : []))],
     ["theater", theaters.map((theater) => theater.id)],
     ["screening", screenings.map((screening) => screening.id)],
   ] as const) {

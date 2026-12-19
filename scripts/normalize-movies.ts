@@ -43,7 +43,14 @@ export const TITLE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 // Known cutoffs from theater listings. Resolve against the full titles in the batch as well.
-const TRUNCATED_TITLE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+const TRUNCATED_TITLE_ALIASES: Readonly<
+  Record<string, string | { title: string; officialUrl: string }>
+> = Object.freeze({
+  // The prefix is reused across tours. The 109 page identifies the Japan broadcast.
+  "TOMORROW X TOGETHER WORLD TOUR...[ODS]": {
+    title: "「TOMORROW X TOGETHER WORLD TOUR <STEAL THE WIND>」ライブビューイング",
+    officialUrl: "https://109cinemas.net/movies/5939.html",
+  },
   "映画クレヨンしんちゃん 奇々怪々!オラの妖怪...":
     "映画クレヨンしんちゃん 奇々怪々!オラの妖怪バケーション",
   "スター・ウォーズ/マンダロリアン...": "スター・ウォーズ/マンダロリアン・アンド・グローグー",
@@ -224,14 +231,27 @@ function selectDuration(values: Array<number | undefined>): number | undefined {
   )[0]?.[0];
 }
 
-function resolveTruncatedTitles(titles: ReadonlySet<string>): Map<string, string> {
+function resolveTruncatedTitles(
+  listings: { title: string; raw: RawScreening }[],
+): Map<string, string> {
   const resolved = new Map<string, string>();
+  const titles = new Set(listings.map((item) => item.title));
   const fullTitles = [...titles].filter((title) => !TRUNCATED_TITLE_END.test(title));
   for (const title of titles) {
     if (!TRUNCATED_TITLE_END.test(title)) continue;
-    const expected = TRUNCATED_TITLE_ALIASES[title];
+    const alias = TRUNCATED_TITLE_ALIASES[title];
+    const expected = typeof alias === "string" ? alias : alias?.title;
+    const verified =
+      typeof alias === "string" ||
+      listings.every((item) => item.title !== title || item.raw.detailUrl === alias?.officialUrl);
     const prefix = title.replace(TRUNCATED_TITLE_END, "").trimEnd();
-    if (expected && !fullTitles.some((other) => other !== expected && other.startsWith(prefix))) {
+    if (
+      verified &&
+      expected &&
+      !fullTitles.some(
+        (other) => other !== expected && other.replace(/^[「『]/u, "").startsWith(prefix),
+      )
+    ) {
       resolved.set(title, expected);
     } else {
       console.warn(`[real-data] kept unresolved truncated movie title: ${title}`);
@@ -267,9 +287,19 @@ export function normalizeRealData(
     raw,
     ...normalizeMovieTitle(raw.rawTitle, raw.formatLabel),
   }));
-  const truncatedTitles = resolveTruncatedTitles(new Set(parsed.map((item) => item.title)));
+  const truncatedTitles = resolveTruncatedTitles(parsed);
   const normalized = parsed
-    .map((item) => ({ ...item, title: truncatedTitles.get(item.title) ?? item.title }))
+    .map((item) => ({
+      ...item,
+      listedTitle: item.title,
+      // A numbered PART suffix may be attached directly to a Japanese title.
+      title:
+        truncatedTitles.get(item.title) ??
+        item.title.replace(
+          /(?:\s+|(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]))PART\s*(\d+)$/iu,
+          " PART$1",
+        ),
+    }))
     .sort(
       (left, right) =>
         left.title.localeCompare(right.title, "ja") ||
@@ -291,9 +321,15 @@ export function normalizeRealData(
     .map(([title, items]) => {
       const officialUrl = items.find((item) => item.raw.detailUrl)?.raw.detailUrl;
       const alternateTitle = selectAlternateTitle(items.map((item) => item.raw));
+      const aliases = [...new Set(items.map((item) => item.listedTitle))]
+        .filter((listed) => listed.toLowerCase() !== title.toLowerCase())
+        .sort()
+        .map((listed) => ({ id: deterministicMovieId(listed), title: listed }))
+        .filter((alias, index, all) => all.findIndex((other) => other.id === alias.id) === index);
       return {
         id: deterministicMovieId(title),
         title,
+        ...(aliases.length ? { aliases } : {}),
         ...(alternateTitle ? { alternateTitle } : {}),
         durationMinutes: selectDuration(items.map((item) => item.raw.durationMinutes)),
         genres: [],
@@ -306,23 +342,12 @@ export function normalizeRealData(
     .sort((left, right) => left.title.localeCompare(right.title, "ja"));
   const movieIds = new Map(movies.map((movie) => [movie.title, movie.id]));
 
-  const screeningsByKey = new Map<string, Screening>();
-  for (const { raw, title, formatLabel } of normalized) {
+  const screenings = normalized.map(({ raw, title, formatLabel }) => {
     const movieId = movieIds.get(title);
     if (!movieId || !raw.endTime) {
       throw new Error(`Normalized screening is missing required data: ${raw.theaterName}/${title}`);
     }
-    const scheduleKey = [
-      raw.theaterId,
-      movieId,
-      raw.date,
-      raw.startTime,
-      raw.screenName ?? "",
-      formatLabel ?? "",
-    ];
-    const id = `screening-${stableId(scheduleKey)}`;
-    const candidate: Screening = {
-      id,
+    return {
       movieId,
       theaterId: raw.theaterId,
       date: raw.date,
@@ -336,25 +361,7 @@ export function normalizeRealData(
       ...(raw.salesStatus ? { salesStatus: raw.salesStatus } : {}),
       ...(raw.reservationUrl ? { ticketUrl: raw.reservationUrl } : {}),
     };
-    const key = scheduleKey.join("|");
-    const existing = screeningsByKey.get(key);
-    if (!existing) {
-      screeningsByKey.set(key, candidate);
-      continue;
-    }
-    if (!existing.ticketUrl && candidate.ticketUrl) existing.ticketUrl = candidate.ticketUrl;
-    if (!existing.salesStatus && candidate.salesStatus)
-      existing.salesStatus = candidate.salesStatus;
-  }
-  const screenings = [...screeningsByKey.values()].sort(
-    (left, right) =>
-      left.date.localeCompare(right.date) ||
-      left.startTime.localeCompare(right.startTime) ||
-      left.theaterId.localeCompare(right.theaterId) ||
-      left.movieId.localeCompare(right.movieId) ||
-      (left.screenName ?? "").localeCompare(right.screenName ?? "") ||
-      (left.formatLabel ?? "").localeCompare(right.formatLabel ?? ""),
-  );
+  });
 
   return {
     schemaVersion: 1,
@@ -365,6 +372,38 @@ export function normalizeRealData(
     dates,
     movies,
     theaters,
-    screenings,
+    screenings: deduplicateScreenings(screenings),
   };
+}
+
+export function deduplicateScreenings(rows: Omit<Screening, "id">[]): Screening[] {
+  const screeningsByKey = new Map<string, Screening>();
+  for (const candidate of rows) {
+    const scheduleKey = [
+      candidate.theaterId,
+      candidate.movieId,
+      candidate.date,
+      candidate.startTime,
+      candidate.screenName ?? "",
+      candidate.formatLabel ?? "",
+    ];
+    const key = scheduleKey.join("|");
+    const existing = screeningsByKey.get(key);
+    if (!existing) {
+      screeningsByKey.set(key, { ...candidate, id: `screening-${stableId(scheduleKey)}` });
+      continue;
+    }
+    if (!existing.ticketUrl && candidate.ticketUrl) existing.ticketUrl = candidate.ticketUrl;
+    if (!existing.salesStatus && candidate.salesStatus)
+      existing.salesStatus = candidate.salesStatus;
+  }
+  return [...screeningsByKey.values()].sort(
+    (left, right) =>
+      left.date.localeCompare(right.date) ||
+      left.startTime.localeCompare(right.startTime) ||
+      left.theaterId.localeCompare(right.theaterId) ||
+      left.movieId.localeCompare(right.movieId) ||
+      (left.screenName ?? "").localeCompare(right.screenName ?? "") ||
+      (left.formatLabel ?? "").localeCompare(right.formatLabel ?? ""),
+  );
 }

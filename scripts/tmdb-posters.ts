@@ -1,10 +1,11 @@
 import { isValidDateString } from "../src/domain/date";
 import type { AppData, Movie, PosterCoverage } from "../src/domain/types";
-import type { NormalizedRealData } from "./normalize-movies";
+import { deduplicateScreenings, type NormalizedRealData } from "./normalize-movies";
 import type { TmdbApi } from "./tmdb-client";
 import {
   TMDB_MATCH_RULES,
   TMDB_OVERRIDES,
+  splitScreeningTitle,
   tmdbSearchTitle,
   type TmdbMatchRule,
   type TmdbOverride,
@@ -201,6 +202,58 @@ function unmatched(movie: Movie, status: "unmatched" | "not-applicable"): Movie 
   };
 }
 
+function mergeMatchedMovies(entries: Movie[], screenings: AppData["screenings"]) {
+  const groups = new Map<number, Movie[]>();
+  for (const movie of entries) {
+    if (movie.posterMatchStatus !== "matched" || !movie.tmdbId) continue;
+    const group = groups.get(movie.tmdbId) ?? [];
+    group.push(movie);
+    groups.set(movie.tmdbId, group);
+  }
+
+  const redirects = new Map<string, { movieId: string; label: string }>();
+  const merged = new Map<Movie, Movie>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // Prefer the regular listing so its ID and detail link stay stable.
+    const variants = group.map((movie) => ({ movie, ...splitScreeningTitle(movie.title) }));
+    variants.sort(
+      (a, b) =>
+        Number(Boolean(a.label)) - Number(Boolean(b.label)) ||
+        a.title.localeCompare(b.title, "ja") ||
+        a.movie.id.localeCompare(b.movie.id),
+    );
+    const primary = variants[0];
+    if (!primary) continue;
+    const aliases = variants.flatMap(({ movie }) => [
+      ...(movie.aliases ?? []),
+      ...(movie === primary.movie ? [] : [{ id: movie.id, title: movie.title }]),
+    ]);
+    const representative = { ...primary.movie, title: primary.title, aliases };
+    for (const { movie, label } of variants) {
+      if (!label) {
+        representative.officialUrl ??= movie.officialUrl;
+        representative.durationMinutes ??= movie.durationMinutes;
+      }
+      redirects.set(movie.id, { movieId: representative.id, label });
+    }
+    merged.set(primary.movie, representative);
+  }
+  if (!redirects.size) return { movies: entries, screenings };
+  const movies = entries
+    .filter((movie) => !redirects.has(movie.id) || merged.has(movie))
+    .map((movie) => merged.get(movie) ?? movie);
+  const remapped = screenings.map((screening) => {
+    const target = redirects.get(screening.movieId);
+    if (!target) return screening;
+    const formatLabel = [...new Set([screening.formatLabel, target.label].filter(Boolean))].join(
+      "・",
+    );
+    return { ...screening, movieId: target.movieId, ...(formatLabel ? { formatLabel } : {}) };
+  });
+  return { movies, screenings: deduplicateScreenings(remapped) };
+}
+
 export async function enrichMoviesWithTmdb(
   data: NormalizedRealData,
   options: EnrichmentOptions,
@@ -211,7 +264,7 @@ export async function enrichMoviesWithTmdb(
   const size = choosePosterSize(configuration.sizes);
   if (!size) throw new Error("TMDB configuration has no suitable poster size");
 
-  const movies = await Promise.all(
+  const enriched = await Promise.all(
     data.movies.map(async ({ alternateTitle, ...movie }): Promise<Movie> => {
       const override = overrides[movie.title];
       if (override === null) return unmatched(movie, "not-applicable");
@@ -221,11 +274,12 @@ export async function enrichMoviesWithTmdb(
         const overridden = parseMovie(await options.api.movie(override));
         candidate = overridden?.id === override ? overridden : undefined;
       } else {
-        const explicitRule = rules[movie.title];
+        const searchTitle = tmdbSearchTitle(movie.title);
+        const explicitRule = rules[movie.title] ?? rules[searchTitle];
         if (explicitRule?.officialUrl && explicitRule.officialUrl !== movie.officialUrl) {
           return unmatched(movie, "unmatched");
         }
-        const query = explicitRule?.query ?? tmdbSearchTitle(movie.title);
+        const query = explicitRule?.query ?? searchTitle;
         const selectionRule = explicitRule ?? (query === movie.title ? undefined : { query });
         const results = searchResults(await options.api.searchMovie(query));
         candidate = selectCandidate(movie, results, selectionRule);
@@ -267,6 +321,7 @@ export async function enrichMoviesWithTmdb(
     }),
   );
 
+  const { movies, screenings } = mergeMatchedMovies(enriched, data.screenings);
   const notApplicableCount = movies.filter(
     (movie) => movie.posterMatchStatus === "not-applicable",
   ).length;
@@ -299,5 +354,5 @@ export async function enrichMoviesWithTmdb(
       `[tmdb] WARNING: poster coverage ${posterCoverage.coveragePercent}% is below ${minimumCoverage}%; unmatched movies will use the local placeholder`,
     );
   }
-  return { ...data, movies, posterCoverage };
+  return { ...data, movies, screenings, posterCoverage };
 }
